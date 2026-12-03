@@ -11,16 +11,17 @@ function setBackground(value){if(!THEMES.some(t=>t[0]===value))return;background
 function backgroundSettings(){return `<section class="panel"><h3>背景顏色</h3><div class="theme-options" role="radiogroup" aria-label="背景顏色">${THEMES.map(([id,name,color])=>`<button type="button" role="radio" aria-checked="${backgroundTheme===id}" data-theme="${id}" class="theme-option"><span class="theme-swatch" style="background:${color}" aria-hidden="true"></span>${name}<span aria-hidden="true">${backgroundTheme===id?'✓':''}</span></button>`).join('')}</div><p class="hint">只在此手機／瀏覽器記住顏色，不影響獎金及核銷紀錄。</p></section>`;}
 applyBackground();
 
+const FINALE=window.RewardsFinale,activityEnded=()=>!!FINALE?.ended();
 const LAST_TAB_KEY='joetou.payment-rewards.last-tab';
 try{const previous=JSON.parse(localStorage.getItem(LAST_TAB_KEY));}catch(_){}
 function rememberMainTab(value){if(value!=='entry'&&value!=='redeem')return;try{localStorage.setItem(LAST_TAB_KEY,JSON.stringify(value));}catch(_){}}
 try{
  const sourceRaw=localStorage.getItem(KEY)||localStorage.getItem(LEGACY_KEY);
  if(sourceRaw)state=R.upgrade(JSON.parse(sourceRaw));
- const next=structuredClone(state);R.rollover(next);
+ const next=structuredClone(state);if(!activityEnded())R.rollover(next);
  // Keep the original v1 key untouched. The complete current state and archive
  // are committed together before any cleared period is shown to the user.
- localStorage.setItem(KEY,JSON.stringify(next));state=next;
+ if(!activityEnded())localStorage.setItem(KEY,JSON.stringify(next));state=next;
 }catch(e){readError=true;}
 function ask(message){return new Promise(resolve=>{const d=$('confirm-dialog');$('confirm-message').textContent=message;d.returnValue='cancel';d.onclose=()=>resolve(d.returnValue==='ok');d.showModal();});}
 function toast(message,canUndo=false){
@@ -33,25 +34,28 @@ function toast(message,canUndo=false){
  $('status').className='show';timer=setTimeout(()=>$('status').className='',canUndo?12000:6500);
 }
 function save(next,message){
+ if(activityEnded()){render();return false;}
  if(readError){alert('資料尚未安全儲存，已停用修改。請檢查裝置空間及瀏覽器設定後重新開啟。');return false;}
  try{next.updatedAt=Date.now();R.validate(next);localStorage.setItem(KEY,JSON.stringify(next));state=next;render();scheduleBoundary();if(message)toast(message);return true;}
  catch(e){alert('未能儲存，變更未套用。原有金額及歷史記錄仍保留，請檢查裝置空間或瀏覽器設定。');return false;}
 }
-function scheduleBoundary(){clearTimeout(boundaryTimer);const delay=Math.max(100,R.periodAt().next-Date.now()+100);boundaryTimer=setTimeout(()=>{syncPeriod();scheduleBoundary();},Math.min(delay,2147483647));}
+function scheduleBoundary(){clearTimeout(boundaryTimer);if(activityEnded())return;const delay=Math.max(100,R.periodAt().next-Date.now()+100);boundaryTimer=setTimeout(()=>{syncPeriod();scheduleBoundary();},Math.min(delay,2147483647));}
 function syncPeriod(silent=false){
  if(readError)return {ok:false,rolled:false};
  try{
   const raw=localStorage.getItem(KEY),latest=raw?R.upgrade(JSON.parse(raw)):R.fresh();
-  const next=structuredClone(latest),count=R.rollover(next),changed=JSON.stringify(next)!==JSON.stringify(state);
+  const next=structuredClone(latest),count=activityEnded()?0:R.rollover(next),changed=JSON.stringify(next)!==JSON.stringify(state);
   if(count)localStorage.setItem(KEY,JSON.stringify(next));
   state=next;
   if(count){undo=null;editing=null;for(const id of ['picker','confirm-dialog'])if($(id).open)$(id).close();}
+  if(activityEnded())render();
   if(changed){if(editing){editing=null;if($('picker').open)$('picker').close();}render();}scheduleBoundary();
   if(count)toast('上一期已保存至統計，已開始新一期。');
   return {ok:true,rolled:count>0};
  }catch(e){readError=true;if(!silent)alert('未能安全保存換期資料，尚未清零。請檢查裝置空間及瀏覽器設定後重新開啟。');else toast('自動換期未完成，原資料仍保留。請檢查裝置空間後重新開啟。');return {ok:false,rolled:false};}
 }
 function change(fn,message,allowUndo=false){
+ if(activityEnded()){render();return false;}
  const result=syncPeriod();if(!result.ok||result.rolled)return false;
  const before=structuredClone(state),next=structuredClone(state);fn(next);
  if(save(next)){undo=allowUndo?{before,after:JSON.stringify(state)}:null;render();toast(message,allowUndo);const event=({'獎金已儲存。':'reward_saved','核銷狀態已更新。':'redeem_toggled','已全部核銷。':'redeem_all'})[message];if(event)window.trackUsage?.(event);return true;}return false;
@@ -62,6 +66,7 @@ function bankCard(id,records,names,mode='entry',readonly=false){const state={rec
  return `<article class="bank-row${readonly?' snapshot-card':''}"><div class="bank-label">${logo(c)}<strong title="${escapeText(name)}">${escapeText(name)}</strong></div><div class="slots">${rows.map((x,i)=>{const label=R.resultLabel(x),cls=x.redeemed?'redeemed':(x.amount===0?'word-result':'');return readonly?`<span class="${cls}">${escapeText(label)}</span>`:`<button data-slot="${id}:${i}" class="${cls}" aria-label="${escapeText(name)}第${i+1}次 ${escapeText(label)}${x.amount>0?'元':''}${x.redeemed?' 已核銷，單擊取消核銷，雙擊修改結果':R.slotAction(x)==='redeem'?' 單擊核銷，雙擊修改結果':' 點按選結果'}">${x.redeemed?'<s>':''}${escapeText(label)}${x.redeemed?'</s>':''}</button>`;}).join('')}</div><div class="row-balance" aria-label="待核銷${t.left}元">${t.left}</div></article>`;
 }
 function render(){
+ if(activityEnded()){cancelPendingTap();editing=null;undo=null;for(const id of ['picker','panel-dialog','confirm-dialog'])if($(id).open)$(id).close();FINALE.render([{id:'personal',name:'我的紀錄',state}]);return;}
  $('period').textContent=`期間：${R.periodLabel(state.periodStart)}`;const all=R.totals(Object.values(state.records).flat());$('summary').innerHTML=[['中獎',all.total],['已核銷',all.used],['待核銷',all.left]].map(([label,n])=>`<div><small>${label}</small><strong>${n}</strong></div>`).join('');
  $('title').textContent='本期紀錄';$('guide').textContent='單擊：核銷／還原　雙擊：改結果';
  if(tab==='stats'||tab==='settings'){const scroll=$('panel-dialog').scrollTop;$('panel-title').textContent=tab==='stats'?'統計':'設置';if(tab==='stats')renderStats();else renderSettings();$('panel-content').innerHTML=$('content').innerHTML;$('panel-dialog').scrollTop=scroll;}
@@ -90,9 +95,9 @@ function renderSettings(){
 }
 // Wait for a possible second tap before saving a redemption change.
 function cancelPendingTap(){if(pendingTap)clearTimeout(pendingTap.timer);pendingTap=null;}
-function pickSlot(id,i){cancelPendingTap();const result=syncPeriod();if(!result.ok||result.rolled)return;editing={id,i};$('picker-title').textContent=`${label(id)} · 第 ${i+1} 次`;if(!$('picker').open)$('picker').showModal();}
+function pickSlot(id,i){if(activityEnded()){render();return;}cancelPendingTap();const result=syncPeriod();if(!result.ok||result.rolled)return;editing={id,i};$('picker-title').textContent=`${label(id)} · 第 ${i+1} 次`;if(!$('picker').open)$('picker').showModal();}
 function applyTap(tap){const result=syncPeriod();if(!result.ok||result.rolled)return false;if(JSON.stringify(state)!==tap.before){toast('紀錄已有更新，請重新點按。');return false;}return change(s=>{s.records[tap.id][tap.i].redeemed=!s.records[tap.id][tap.i].redeemed;},'核銷狀態已更新。',true);}
-function tapSlot(id,i){const result=syncPeriod();if(!result.ok||result.rolled)return;if(!R.hasResult(state.records[id][i])){pickSlot(id,i);return;}if(pendingTap){const old=pendingTap;cancelPendingTap();if(old.id===id&&old.i===i){pickSlot(id,i);return;}if(!applyTap(old))return;}
+function tapSlot(id,i){if(activityEnded()){render();return;}const result=syncPeriod();if(!result.ok||result.rolled)return;if(!R.hasResult(state.records[id][i])){pickSlot(id,i);return;}if(pendingTap){const old=pendingTap;cancelPendingTap();if(old.id===id&&old.i===i){pickSlot(id,i);return;}if(!applyTap(old))return;}
 const tap={id,i,before:JSON.stringify(state)};pendingTap=tap;tap.timer=setTimeout(()=>{if(pendingTap!==tap)return;pendingTap=null;applyTap(tap);},350);}
 $('content').ondblclick=e=>{const b=e.target.closest('[data-slot]');if(!b)return;e.preventDefault?.();const [id,n]=b.dataset.slot.split(':');pickSlot(id,Number(n));};
 $('picker').onclose=()=>{editing=null;};
@@ -132,3 +137,5 @@ setInterval(()=>{if(document.visibilityState==='visible')syncPeriod(true);},3000
 render();scheduleBoundary();
 if(readError){tab='settings';render();$('panel-dialog').showModal();toast('資料無法安全儲存，已停用修改。請檢查裝置空間後重新開啟。');}
 window.canApplyAppUpdate=()=>!pendingTap&&!editing&&!readError;
+
+setInterval(()=>{if(activityEnded()&&document.visibilityState==='visible')render();},1000);

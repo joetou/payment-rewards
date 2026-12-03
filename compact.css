@@ -27,3 +27,5 @@ html,body{background:var(--page-background)}header{background:var(--heading-back
 :root[data-theme="red"]{--page-background:#b83246;--heading-background:#ffe0e4;--page-label:#ffffff}
 #period,#guide{color:var(--page-label)}
 #panel-dialog .dialog-heading{background:var(--heading-background);border-radius:8px;padding:8px}
+
+body.activity-ended{background:#fff6e9}body.activity-ended>header,body.activity-ended>main{display:none}body.activity-ended>#finale{display:block}body.activity-ended>#status{display:none}
